@@ -96,12 +96,18 @@ def build_timeline(funding: dict, ohlcv: dict, coin: str) -> list:
     print(f"  Funding records: {len(fr_data)},  OHLCV records: {len(oc_data)}")
 
     bars = []
+    skipped = 0
     for ts in sorted(fr_data.keys()):
         # Find first OHLCV candle strictly after this funding timestamp
         idx = bisect.bisect_right(ohlcv_ts, ts)
         if idx >= len(ohlcv_ts):
             continue
         exec_ts = ohlcv_ts[idx]
+        # Guard against look-ahead: if the nearest OHLCV candle is more than
+        # 4 hours away, the funding and OHLCV windows don't overlap — skip.
+        if exec_ts - ts > 4 * ONE_HOUR_MS:
+            skipped += 1
+            continue
         bars.append({
             "ts": ts,
             "fr_raw": fr_data[ts]["fr_raw"],
@@ -109,6 +115,9 @@ def build_timeline(funding: dict, ohlcv: dict, coin: str) -> list:
             "next_ts": exec_ts,
             "next_open": oc_data[exec_ts],
         })
+    if skipped:
+        print(f"  WARNING: {skipped} funding bars skipped — no OHLCV candle within 4h "
+              f"(OHLCV history too short; delete {OHLCV_CSV} and re-run fetch_data.py)")
     return bars
 
 
