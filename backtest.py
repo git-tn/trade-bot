@@ -23,6 +23,7 @@ Usage:
 """
 
 import argparse
+import bisect
 import csv
 import os
 import statistics
@@ -81,30 +82,32 @@ def build_timeline(funding: dict, ohlcv: dict, coin: str) -> list:
 
     Timing convention:
       - Funding rate at timestamp T is observed at end of hour T.
-      - We enter/exit at the open of the NEXT candle (T + 1h).
-      - While in position during hour T+1, we collect funding FR(T+1).
+      - We execute at the open of the first OHLCV candle strictly after T.
+      - While in position, we collect funding income each bar.
 
-    Each bar dict:
-      ts          : funding timestamp (signal time)
-      fr_raw      : raw hourly funding rate
-      fr_ann      : annualized funding rate (%)
-      next_ts     : T + 1h (execution timestamp)
-      next_open   : open price at T + 1h (execution price)
+    Uses bisect matching so minor timestamp offsets between the two
+    datasets don't cause bars to be silently dropped.
     """
     fr_data = funding[coin]
     oc_data = ohlcv[coin]
 
+    ohlcv_ts = sorted(oc_data.keys())
+
+    print(f"  Funding records: {len(fr_data)},  OHLCV records: {len(oc_data)}")
+
     bars = []
     for ts in sorted(fr_data.keys()):
-        next_ts = ts + ONE_HOUR_MS
-        if next_ts not in oc_data:
+        # Find first OHLCV candle strictly after this funding timestamp
+        idx = bisect.bisect_right(ohlcv_ts, ts)
+        if idx >= len(ohlcv_ts):
             continue
+        exec_ts = ohlcv_ts[idx]
         bars.append({
             "ts": ts,
             "fr_raw": fr_data[ts]["fr_raw"],
             "fr_ann": fr_data[ts]["fr_ann"],
-            "next_ts": next_ts,
-            "next_open": oc_data[next_ts],
+            "next_ts": exec_ts,
+            "next_open": oc_data[exec_ts],
         })
     return bars
 

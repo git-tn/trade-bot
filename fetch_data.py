@@ -28,6 +28,7 @@ OHLCV_CSV = "ohlcv.csv"
 
 # Seconds to sleep between API requests to avoid rate limiting
 REQUEST_SLEEP = 0.3
+ONE_HOUR_MS = 3_600_000
 
 FUNDING_FIELDNAMES = ["coin", "timestamp_ms", "datetime", "funding_rate_raw", "funding_rate_annualized"]
 OHLCV_FIELDNAMES = ["coin", "timestamp_ms", "datetime", "open", "high", "low", "close", "volume"]
@@ -125,7 +126,7 @@ def fetch_and_save_funding(coin: str, writer: csv.DictWriter, existing_ts: set):
 # OHLCV candles
 # ---------------------------------------------------------------------------
 
-CANDLE_BATCH_MS = 500 * 60 * 60 * 1000  # 500 hours in ms (safe page size for 1h interval)
+OHLCV_PAGE_SIZE = 500  # assumed max candles per API request
 
 
 def fetch_candle_page(coin: str, start_ms: int, end_ms: int) -> list:
@@ -146,39 +147,45 @@ def fetch_and_save_ohlcv(coin: str, writer: csv.DictWriter, existing_ts: set):
     print(f"  [ohlcv]   {coin}: fetching from {ms_to_dt(START_TIME_MS)} to {ms_to_dt(now_ms)} ...")
 
     last_ts = max(existing_ts) if existing_ts else None
-    start_ms = (last_ts + 1) if last_ts is not None else START_TIME_MS
+    start_ms = (last_ts + ONE_HOUR_MS) if last_ts is not None else START_TIME_MS
 
     if last_ts is not None:
         print(f"  [ohlcv]   {coin}: resuming after {ms_to_dt(last_ts)}")
 
     total_new = 0
     while start_ms < now_ms:
-        end_ms = min(start_ms + CANDLE_BATCH_MS, now_ms)
-        page = fetch_candle_page(coin, start_ms, end_ms)
+        # Request from start_ms to now; API caps the response at OHLCV_PAGE_SIZE candles
+        page = fetch_candle_page(coin, start_ms, now_ms)
+        if not page:
+            break
 
-        if page:
-            new_rows = []
-            for c in page:
-                ts = int(c["t"])
-                if ts in existing_ts:
-                    continue
-                new_rows.append({
-                    "coin": coin,
-                    "timestamp_ms": ts,
-                    "datetime": ms_to_dt(ts),
-                    "open": c["o"],
-                    "high": c["h"],
-                    "low": c["l"],
-                    "close": c["c"],
-                    "volume": c["v"],
-                })
-                existing_ts.add(ts)
+        new_rows = []
+        for c in page:
+            ts = int(c["t"])
+            if ts in existing_ts:
+                continue
+            new_rows.append({
+                "coin": coin,
+                "timestamp_ms": ts,
+                "datetime": ms_to_dt(ts),
+                "open": c["o"],
+                "high": c["h"],
+                "low": c["l"],
+                "close": c["c"],
+                "volume": c["v"],
+            })
+            existing_ts.add(ts)
 
-            for row in new_rows:
-                writer.writerow(row)
-            total_new += len(new_rows)
+        for row in new_rows:
+            writer.writerow(row)
+        total_new += len(new_rows)
 
-        start_ms = end_ms + 1
+        last_in_page = int(page[-1]["t"])
+        if len(page) < OHLCV_PAGE_SIZE:
+            # Fewer than max returned → no more pages
+            break
+        # Advance to the next hour after the last returned candle
+        start_ms = last_in_page + ONE_HOUR_MS
         time.sleep(REQUEST_SLEEP)
 
     print(f"  [ohlcv]   {coin}: {total_new} new records saved")
