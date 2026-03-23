@@ -91,9 +91,17 @@ def build_timeline(funding: dict, ohlcv: dict, coin: str) -> list:
     fr_data = funding[coin]
     oc_data = ohlcv[coin]
 
+    from datetime import datetime, timezone
+    def _ms(t): return datetime.fromtimestamp(t/1000, tz=timezone.utc).strftime("%Y-%m-%d")
+
     ohlcv_ts = sorted(oc_data.keys())
+    funding_ts_sorted = sorted(fr_data.keys())
 
     print(f"  Funding records: {len(fr_data)},  OHLCV records: {len(oc_data)}")
+    if ohlcv_ts:
+        print(f"  OHLCV range:   {_ms(ohlcv_ts[0])}  →  {_ms(ohlcv_ts[-1])}")
+    if funding_ts_sorted:
+        print(f"  Funding range: {_ms(funding_ts_sorted[0])}  →  {_ms(funding_ts_sorted[-1])}")
 
     bars = []
     skipped = 0
